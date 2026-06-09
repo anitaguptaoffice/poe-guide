@@ -15,9 +15,22 @@ pub struct OverlayViewModel {
     pub total_steps: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum NavigationStatus {
+    Moved,
+    AtFirstStep,
+    AtLastStep,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct NavigationResult {
+    pub view: OverlayViewModel,
+    pub status: NavigationStatus,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::OverlayState;
+    use super::{NavigationStatus, OverlayState};
     use crate::guide::{GuideChapter, GuideFile};
 
     fn sample_guide() -> GuideFile {
@@ -57,9 +70,12 @@ mod tests {
         let changed_once = state.next_step();
         let changed_twice = state.next_step();
 
-        assert!(changed_once);
-        assert!(!changed_twice);
-        assert_eq!(state.current_view_model().step_text, "step 2");
+        assert_eq!(changed_once.status, NavigationStatus::Moved);
+        assert_eq!(changed_once.view.step_text, "step 2");
+        assert_eq!(changed_twice.status, NavigationStatus::Moved);
+        assert_eq!(changed_twice.view.step_text, "step 3");
+        assert_eq!(changed_twice.view.step_index, 0);
+        assert_eq!(changed_twice.view.total_steps, 1);
     }
 
     #[test]
@@ -69,9 +85,22 @@ mod tests {
         let changed_once = state.previous_step();
         let changed_twice = state.previous_step();
 
-        assert!(changed_once);
-        assert!(!changed_twice);
-        assert_eq!(state.current_view_model().step_text, "step 1");
+        assert_eq!(changed_once.status, NavigationStatus::Moved);
+        assert_eq!(changed_once.view.step_text, "step 1");
+        assert_eq!(changed_twice.status, NavigationStatus::AtFirstStep);
+        assert_eq!(changed_twice.view.step_text, "step 1");
+    }
+
+    #[test]
+    fn previous_step_crosses_back_to_the_previous_chapter() {
+        let mut state = OverlayState::select(sample_guide(), 1, 0).expect("valid selection");
+
+        let changed = state.previous_step();
+
+        assert_eq!(changed.status, NavigationStatus::Moved);
+        assert_eq!(changed.view.step_text, "step 2");
+        assert_eq!(changed.view.step_index, 1);
+        assert_eq!(changed.view.total_steps, 2);
     }
 
     #[test]
@@ -110,23 +139,53 @@ impl OverlayState {
         })
     }
 
-    pub fn next_step(&mut self) -> bool {
-        let total_steps = self.guide.chapters[self.chapter_index].steps.len();
-        if self.step_index + 1 >= total_steps {
-            return false;
+    pub fn next_step(&mut self) -> NavigationResult {
+        let current_chapter = &self.guide.chapters[self.chapter_index];
+        if self.step_index + 1 < current_chapter.steps.len() {
+            self.step_index += 1;
+            return NavigationResult {
+                view: self.current_view_model(),
+                status: NavigationStatus::Moved,
+            };
         }
 
-        self.step_index += 1;
-        true
+        if self.chapter_index + 1 >= self.guide.chapters.len() {
+            return NavigationResult {
+                view: self.current_view_model(),
+                status: NavigationStatus::AtLastStep,
+            };
+        }
+
+        self.chapter_index += 1;
+        self.step_index = 0;
+        NavigationResult {
+            view: self.current_view_model(),
+            status: NavigationStatus::Moved,
+        }
     }
 
-    pub fn previous_step(&mut self) -> bool {
-        if self.step_index == 0 {
-            return false;
+    pub fn previous_step(&mut self) -> NavigationResult {
+        if self.step_index > 0 {
+            self.step_index -= 1;
+            return NavigationResult {
+                view: self.current_view_model(),
+                status: NavigationStatus::Moved,
+            };
         }
 
-        self.step_index -= 1;
-        true
+        if self.chapter_index == 0 {
+            return NavigationResult {
+                view: self.current_view_model(),
+                status: NavigationStatus::AtFirstStep,
+            };
+        }
+
+        self.chapter_index -= 1;
+        self.step_index = self.guide.chapters[self.chapter_index].steps.len() - 1;
+        NavigationResult {
+            view: self.current_view_model(),
+            status: NavigationStatus::Moved,
+        }
     }
 
     pub fn current_view_model(&self) -> OverlayViewModel {

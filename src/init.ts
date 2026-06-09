@@ -6,6 +6,7 @@ type ChapterSummary = {
   id: string;
   name: string;
   step_count: number;
+  steps: string[];
 };
 
 type GuideSummary = {
@@ -19,6 +20,10 @@ type OverlayViewModel = {
   step_index: number;
   total_steps: number;
 };
+
+function previewTextFor(step: string): string {
+  return step.replace(/\s+/g, " ").trim();
+}
 
 const state = {
   guide: null as GuideSummary | null,
@@ -37,23 +42,23 @@ app.innerHTML = `
     <section class="hero">
       <p class="eyebrow">PoE Overlay</p>
       <h1>开荒透明浮窗初始化</h1>
-      <p class="summary">先加载 JSON 攻略，再选择章节和起始步骤。当前先走初始化窗口，透明悬浮窗下一步接入。</p>
+      <p class="summary">程序会直接读取编译进应用的攻略内容。先在三栏中确认起点，再进入悬浮窗继续推进步骤。</p>
     </section>
     <section class="panel">
-      <label class="label" for="guide-path">攻略文件路径</label>
-      <div class="path-row">
-        <input id="guide-path" class="input" value="guide.sample.json" />
-        <button id="load-guide" class="button">加载</button>
-      </div>
-      <p id="status" class="status">等待加载攻略文件</p>
+      <p id="status" class="status">正在读取内置攻略…</p>
       <div class="selectors">
         <div class="list-card">
           <div class="card-title">章节</div>
           <div id="chapter-list" class="list"></div>
         </div>
         <div class="list-card">
-          <div class="card-title">步骤</div>
-          <div id="step-list" class="list empty">先加载攻略文件</div>
+          <div class="card-title">步骤预览</div>
+          <div id="step-list" class="list empty">正在读取内置攻略…</div>
+        </div>
+        <div class="detail-card">
+          <div class="card-title">当前步骤详情</div>
+          <p id="detail-heading" class="detail-heading">未选择步骤</p>
+          <p id="detail-text" class="detail-text">读取完成后，在中间列表选择具体步骤，这里会显示完整正文。</p>
         </div>
       </div>
       <button id="confirm" class="button button-primary" disabled>确认起点</button>
@@ -61,16 +66,39 @@ app.innerHTML = `
   </main>
 `;
 
-const guidePathInput = document.querySelector<HTMLInputElement>("#guide-path")!;
-const loadButton = document.querySelector<HTMLButtonElement>("#load-guide")!;
 const confirmButton = document.querySelector<HTMLButtonElement>("#confirm")!;
 const chapterList = document.querySelector<HTMLDivElement>("#chapter-list")!;
 const stepList = document.querySelector<HTMLDivElement>("#step-list")!;
 const status = document.querySelector<HTMLParagraphElement>("#status")!;
+const detailHeading = document.querySelector<HTMLParagraphElement>("#detail-heading")!;
+const detailText = document.querySelector<HTMLParagraphElement>("#detail-text")!;
+
+function currentChapter() {
+  return state.guide?.chapters[state.selectedChapter] ?? null;
+}
+
+function currentStepText() {
+  const chapter = currentChapter();
+  return chapter?.steps[state.selectedStep] ?? null;
+}
 
 function setStatus(message: string, isError = false) {
   status.textContent = message;
   status.dataset.error = String(isError);
+}
+
+function renderDetail() {
+  const chapter = currentChapter();
+  const stepText = currentStepText();
+
+  if (!chapter || !stepText) {
+    detailHeading.textContent = "未选择步骤";
+    detailText.textContent = "读取完成后，在中间列表选择具体步骤，这里会显示完整正文。";
+    return;
+  }
+
+  detailHeading.textContent = `${chapter.name} · 第 ${state.selectedStep + 1} 条`;
+  detailText.textContent = stepText;
 }
 
 function renderChapters() {
@@ -96,24 +124,27 @@ function renderChapters() {
       state.selectedStep = 0;
       renderChapters();
       renderSteps();
+      renderDetail();
     });
   });
 }
 
 function renderSteps() {
-  if (!state.guide) {
-    stepList.innerHTML = "先加载攻略文件";
+  const chapter = currentChapter();
+
+  if (!chapter) {
+    stepList.innerHTML = "内置攻略不可用";
     stepList.classList.add("empty");
     return;
   }
 
-  const chapter = state.guide.chapters[state.selectedChapter];
   stepList.classList.remove("empty");
-  stepList.innerHTML = Array.from({ length: chapter.step_count }, (_, index) => index)
+  stepList.innerHTML = chapter.steps
     .map(
-      (index) => `
-        <button class="list-item ${index === state.selectedStep ? "active" : ""}" data-step-index="${index}">
-          <span>${index + 1}. 第 ${index + 1} 条</span>
+      (step, index) => `
+        <button class="step-item ${index === state.selectedStep ? "active" : ""}" data-step-index="${index}">
+          <span class="step-index">第 ${index + 1} 条</span>
+          <span class="step-preview">${previewTextFor(step)}</span>
         </button>
       `,
     )
@@ -123,26 +154,27 @@ function renderSteps() {
     button.addEventListener("click", () => {
       state.selectedStep = Number(button.dataset.stepIndex);
       renderSteps();
+      renderDetail();
     });
   });
 }
 
-async function loadGuide() {
+async function loadEmbeddedGuide() {
   try {
-    const summary = await invoke<GuideSummary>("load_guide", {
-      path: guidePathInput.value.trim(),
-    });
+    const summary = await invoke<GuideSummary>("get_embedded_guide");
     state.guide = summary;
     state.selectedChapter = 0;
     state.selectedStep = 0;
     renderChapters();
     renderSteps();
+    renderDetail();
     confirmButton.disabled = summary.chapters.length === 0;
-    setStatus(`已加载 ${summary.title}，共 ${summary.chapters.length} 个章节`);
+    setStatus(`已载入 ${summary.title}，共 ${summary.chapters.length} 个章节`);
   } catch (error) {
     state.guide = null;
     renderChapters();
     renderSteps();
+    renderDetail();
     confirmButton.disabled = true;
     setStatus(String(error), true);
   }
@@ -155,20 +187,14 @@ async function confirmStart() {
       stepIndex: state.selectedStep,
     });
     await invoke("show_overlay");
-    setStatus(
-      `已选择 ${current.chapter_name} 第 ${current.step_index + 1}/${current.total_steps} 条：${current.step_text}`,
-    );
+    setStatus(`已选择 ${current.chapter_name} 第 ${current.step_index + 1}/${current.total_steps} 条`);
   } catch (error) {
     setStatus(String(error), true);
   }
 }
 
-loadButton.addEventListener("click", () => {
-  void loadGuide();
-});
-
 confirmButton.addEventListener("click", () => {
   void confirmStart();
 });
 
-void loadGuide();
+void loadEmbeddedGuide();

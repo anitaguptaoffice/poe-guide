@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use std::{fmt, fs, path::Path};
 
+const EMBEDDED_GUIDE_JSON: &str = include_str!("../../guide.sample.json");
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct GuideFile {
     pub title: String,
@@ -37,9 +39,17 @@ impl fmt::Display for GuideError {
 
 impl std::error::Error for GuideError {}
 
+pub fn load_embedded_guide() -> Result<GuideFile, GuideError> {
+    load_guide_from_str(EMBEDDED_GUIDE_JSON)
+}
+
 pub fn load_guide_from_path(path: &Path) -> Result<GuideFile, GuideError> {
     let contents = fs::read_to_string(path).map_err(GuideError::Io)?;
-    let guide: GuideFile = serde_json::from_str(&contents).map_err(GuideError::Json)?;
+    load_guide_from_str(&contents)
+}
+
+fn load_guide_from_str(contents: &str) -> Result<GuideFile, GuideError> {
+    let guide: GuideFile = serde_json::from_str(contents).map_err(GuideError::Json)?;
 
     if guide.chapters.is_empty() {
         return Err(GuideError::EmptyChapters);
@@ -56,7 +66,7 @@ pub fn load_guide_from_path(path: &Path) -> Result<GuideFile, GuideError> {
 
 #[cfg(test)]
 mod tests {
-    use super::load_guide_from_path;
+    use super::{load_embedded_guide, load_guide_from_path};
     use std::{
         fs,
         path::PathBuf,
@@ -90,6 +100,20 @@ mod tests {
         let result = load_guide_from_path(&path);
 
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn loads_embedded_guide_json() {
+        let guide = load_embedded_guide().expect("embedded guide loads");
+
+        assert!(!guide.title.is_empty());
+        assert!(!guide.chapters.is_empty());
+        assert!(guide.chapters.iter().any(|chapter| {
+            chapter
+                .steps
+                .iter()
+                .any(|step| step.chars().count() > 80)
+        }));
     }
 
     #[test]

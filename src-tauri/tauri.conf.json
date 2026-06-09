@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "PoE Overlay",
-        "width": 980,
-        "height": 720,
+        "width": 1480,
+        "height": 860,
         "resizable": true
       }
     ]
@@ -23,6 +23,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": []
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
   }
 }
